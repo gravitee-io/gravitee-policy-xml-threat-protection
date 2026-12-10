@@ -23,6 +23,11 @@ endif::[]
 You can use the `xml-threat-protection` policy to validate an XML request body by applying limits on XML structures such as elements, entities, attributes and string values.
 When an invalid request is detected (meaning the limit is reached), the request will be considered a threat and rejected with a 400 BAD REQUEST.
 
+The body is checked when a `Content-Type` value is an XML media type, meaning its subtype ends with `xml`: for example `application/xml`, `text/xml` or `application/soap+xml`. Case and parameters such as `charset` are ignored.
+A body sent with no `Content-Type`, or with one that cannot be parsed, is also checked, so it is rejected unless it is well-formed XML within the limits.
+The body is not checked when every `Content-Type` value is a non-XML media type, such as `application/json` or `multipart/related`.
+An empty body is always passed through.
+
 == Compatibility matrix
 
 |===
@@ -153,7 +158,10 @@ The error keys sent by this policy are as follows:
 .^|XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH
 ^.^|-
 
-.^|XML_MAX_CHILD_ELEMENTS
+.^|XML_THREAT_MAX_CHILD_ELEMENTS
+^.^|-
+
+.^|XML_THREAT_MAX_ELEMENTS
 ^.^|-
 
 .^|XML_THREAT_MAX_TEXT_VALUE_LENGTH
