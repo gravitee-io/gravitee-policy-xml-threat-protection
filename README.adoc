@@ -153,7 +153,10 @@ The error keys sent by this policy are as follows:
 .^|XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH
 ^.^|-
 
-.^|XML_MAX_CHILD_ELEMENTS
+.^|XML_THREAT_MAX_CHILD_ELEMENTS
+^.^|-
+
+.^|XML_THREAT_MAX_ELEMENTS
 ^.^|-
 
 .^|XML_THREAT_MAX_TEXT_VALUE_LENGTH

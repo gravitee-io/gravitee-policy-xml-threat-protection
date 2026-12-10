@@ -15,8 +15,6 @@
  */
 package io.gravitee.policy.threatprotection.xml;
 
-import static io.gravitee.common.http.MediaType.MEDIA_TEXT_XML;
-
 import com.ctc.wstx.api.WstxInputProperties;
 import com.ctc.wstx.stax.WstxInputFactory;
 import com.google.common.cache.Cache;
@@ -37,7 +35,8 @@ import io.gravitee.policy.api.annotations.OnRequestContent;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.time.Duration;
-import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 import javax.xml.stream.XMLEventReader;
@@ -53,6 +52,7 @@ public class XmlThreatProtectionPolicy {
 
     private static final String SERVER_ERROR = "Server error";
     private static final String BAD_REQUEST = "Bad Request";
+    private static final String XML_SUBTYPE_SUFFIX = "xml";
     private static final String XML_THREAT_DETECTED_KEY = "XML_THREAT_DETECTED";
     private static final String XML_THREAT_MAX_ATTRIBUTES_KEY = "XML_THREAT_MAX_ATTRIBUTES";
     private static final String XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH_KEY = "XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH";
@@ -169,14 +169,7 @@ public class XmlThreatProtectionPolicy {
 
     @OnRequestContent
     public ReadWriteStream<Buffer> onRequestContent(Request request, PolicyChain policyChain) {
-        if (
-            request
-                .headers()
-                .getOrDefault(HttpHeaderNames.CONTENT_TYPE, Collections.emptyList())
-                .stream()
-                .anyMatch(ct -> ct.endsWith(MEDIA_TEXT_XML.getSubtype()))
-        ) {
-            // The policy is only applicable to json content type.
+        if (shouldValidate(request)) {
             return new BufferedReadWriteStream() {
                 final Buffer buffer = Buffer.buffer();
 
@@ -189,9 +182,8 @@ public class XmlThreatProtectionPolicy {
                 @Override
                 public void end() {
                     try {
-                        validateXml(buffer.toString());
-
                         if (buffer.length() > 0) {
+                            validateXml(buffer.toString());
                             super.write(buffer);
                         }
                         super.end();
@@ -208,6 +200,33 @@ public class XmlThreatProtectionPolicy {
             };
         }
         return null;
+    }
+
+    /**
+     * The body is validated unless every <code>Content-Type</code> value is a well-formed, non-XML media type.
+     * A missing or unparsable <code>Content-Type</code> is validated, so that an undeclared body is never left unchecked.
+     */
+    private boolean shouldValidate(Request request) {
+        List<String> contentTypes = request.headers().getAll(HttpHeaderNames.CONTENT_TYPE);
+        if (contentTypes == null || contentTypes.isEmpty()) {
+            return true;
+        }
+
+        return contentTypes
+            .stream()
+            .anyMatch(contentType -> {
+                MediaType mediaType = MediaType.parseMediaType(contentType);
+                return mediaType == null || isXml(mediaType);
+            });
+    }
+
+    /**
+     * XML media types are those whose subtype ends with <code>xml</code>, whatever the case: <code>application/xml</code>,
+     * <code>text/xml</code>, <code>application/soap+xml</code>, <code>application/x-xml</code>, <code>application/vnd.foo.xml</code>.
+     */
+    private static boolean isXml(MediaType mediaType) {
+        String subtype = mediaType.getSubtype().toLowerCase(Locale.ROOT);
+        return subtype.endsWith(XML_SUBTYPE_SUFFIX);
     }
 
     private void validateXml(String xml) throws XmlException {

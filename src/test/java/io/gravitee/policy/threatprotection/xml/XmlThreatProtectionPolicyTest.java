@@ -32,12 +32,13 @@ import io.gravitee.gateway.api.stream.SimpleReadWriteStream;
 import io.gravitee.policy.api.PolicyChain;
 import io.gravitee.policy.api.PolicyResult;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
-import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 /**
@@ -78,13 +79,57 @@ public class XmlThreatProtectionPolicyTest {
     }
 
     @Test
-    public void shouldAcceptAllWhenContentTypeIsNotXml() {
-        Mockito.reset(request);
+    public void shouldSkipWhenContentTypeIsNotXml() {
+        withContentTypes(MediaType.APPLICATION_JSON);
         cut = new XmlThreatProtectionPolicy(configuration);
-        when(request.headers()).thenReturn(HttpHeaders.create());
         ReadWriteStream<?> readWriteStream = cut.onRequestContent(request, policyChain);
 
         assertThat(readWriteStream).isNull();
+    }
+
+    @Test
+    public void shouldSkipMultipartXopEnvelope() {
+        withContentTypes("multipart/related; type=\"application/xop+xml\"");
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<?> readWriteStream = cut.onRequestContent(request, policyChain);
+
+        assertThat(readWriteStream).isNull();
+    }
+
+    @Test
+    public void shouldAcceptEmptyBodyWhenNoContentType() {
+        withContentTypes();
+
+        assertEmptyBodyPassesThrough();
+    }
+
+    @Test
+    public void shouldAcceptEmptyBodyWhenContentTypeIsXml() {
+        withContentTypes(MediaType.APPLICATION_XML);
+
+        assertEmptyBodyPassesThrough();
+    }
+
+    private void assertEmptyBodyPassesThrough() {
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+
+        assertThat(readWriteStream).isNotNull();
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isTrue();
+        verifyNoInteractions(policyChain);
+    }
+
+    private void withContentTypes(String... contentTypes) {
+        reset(request);
+        HttpHeaders httpHeaders = HttpHeaders.create();
+        for (String contentType : contentTypes) {
+            httpHeaders.add(HttpHeaderNames.CONTENT_TYPE, contentType);
+        }
+        when(request.headers()).thenReturn(httpHeaders);
     }
 
     @Test
@@ -95,13 +140,35 @@ public class XmlThreatProtectionPolicyTest {
         assertThat(readWriteStream).isNotNull();
 
         final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+        final AtomicReference<String> forwardedBody = new AtomicReference<>();
+        readWriteStream.bodyHandler(buffer -> forwardedBody.set(buffer.toString()));
 
         readWriteStream.write(Buffer.buffer("<test valid=\"true\">value</test>"));
         readWriteStream.end();
 
         assertThat(hasCalledEndOnReadWriteStreamParentClass).isTrue();
+        assertThat(forwardedBody).hasValue("<test valid=\"true\">value</test>");
 
         verifyNoInteractions(policyChain);
+    }
+
+    @Test
+    public void shouldRejectNonXmlBodyWhenNoContentType() {
+        withContentTypes();
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+
+        assertThat(readWriteStream).isNotNull();
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+
+        readWriteStream.write(Buffer.buffer("{\"a\":1}"));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
+        ArgumentCaptor<PolicyResult> result = ArgumentCaptor.forClass(PolicyResult.class);
+        verify(policyChain).streamFailWith(result.capture());
+        assertThat(result.getValue().statusCode()).isEqualTo(400);
+        assertThat(result.getValue().key()).isEqualTo("XML_THREAT_DETECTED");
     }
 
     @Test
