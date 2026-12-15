@@ -1,3 +1,10 @@
+## [2.0.1](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/compare/2.0.0...2.0.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* detect xml content type by media type (APIM-16960) ([b767fa2](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/commit/b767fa26362ec02c6443bb88b85c98eb1857a55b))
+
 # [2.0.0](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/compare/1.5.1...2.0.0) (2026-09-25)
 
 
