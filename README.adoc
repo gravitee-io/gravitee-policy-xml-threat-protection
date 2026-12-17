@@ -32,7 +32,8 @@ An empty body is always passed through.
 
 |===
 | Plugin version | APIM version
-| 1.x            | All supported versions
+| 1.5.3 and later 1.5.x | 4.x
+| 1.0.x to 1.5.2 | 3.x to latest
 |===
 
 == Configuration
