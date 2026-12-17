@@ -64,13 +64,13 @@ An empty body is always passed through.
 
 .^|maxAttributesPerElement
 ^.^|
-|Maximum number of attributes allowed for single XML element.
+|Maximum number of attributes allowed for single XML element, including the default ones declared in an internal DTD.
 ^.^|integer (-1 to specify no limit)
 ^.^|100
 
 .^|maxAttributeValueLength
 ^.^|
-|Maximum length of individual attribute values.
+|Maximum length of individual attribute values, including the default ones declared in an internal DTD.
 ^.^|integer (-1 to specify no limit)
 ^.^|100
 

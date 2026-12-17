@@ -38,6 +38,8 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -524,6 +526,68 @@ public class XmlThreatProtectionPolicyTest {
         assertForwardedUnchanged("<!DOCTYPE test [<!ENTITY value \"1\">]><test>&value;</test>");
         assertForwardedUnchanged("<!DOCTYPE test><test/>");
         assertForwardedUnchanged("<!-- <!DOCTYPE test SYSTEM \"\"> --><!DOCTYPE SYSTEM [<!-- SYSTEM \"\" -->]><SYSTEM/>");
+    }
+
+    @Test
+    public void shouldApplyMaxAttributeValueLengthToDefaultValues() {
+        configuration.setMaxAttributeValueLength(10);
+        String tooLong = "a".repeat(11);
+
+        for (String declarations : List.of(
+            "<!ATTLIST test attribute CDATA '" + tooLong + "'>",
+            "<!ATTLIST test attribute CDATA #FIXED '" + tooLong + "'>",
+            "<!ENTITY value '" + tooLong + "'><!ATTLIST test attribute CDATA '&value;'>",
+            "<!ATTLIST test xmlns CDATA '" + tooLong + "'>",
+            "<!ATTLIST test xmlns:p CDATA #FIXED '" + tooLong + "'>"
+        )) {
+            reset(policyChain);
+            assertRejected("<!DOCTYPE test [" + declarations + "]><test/>", "XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH");
+        }
+    }
+
+    @Test
+    public void shouldAcceptDefaultValuesWithinMaxAttributeValueLength() {
+        configuration.setMaxAttributeValueLength(10);
+
+        assertForwardedUnchanged(
+            "<!DOCTYPE test [<!ATTLIST test attribute CDATA 'aaaaaaaaaa' xmlns:p CDATA 'urn:aaaaaa'>]><test other='aaaaaaaaaa'/>"
+        );
+    }
+
+    @Test
+    public void shouldAcceptAnyDefaultValueWhenMaxAttributeValueLengthIsNotSet() {
+        for (Integer noLimit : new Integer[] { null, -1 }) {
+            configuration.setMaxAttributeValueLength(noLimit);
+
+            assertForwardedUnchanged("<!DOCTYPE test [<!ATTLIST test attribute CDATA '" + "a".repeat(200) + "'>]><test/>");
+        }
+    }
+
+    @Test
+    public void shouldApplyMaxAttributesPerElementToDefaultAttributes() {
+        configuration.setMaxAttributesPerElement(10);
+
+        for (String prefix : List.of("attribute", "xmlns:p")) {
+            reset(policyChain);
+            assertRejected(documentWithDefaultAttributes(prefix, 11), "XML_THREAT_MAX_ATTRIBUTES");
+        }
+    }
+
+    @Test
+    public void shouldAcceptDefaultAttributesWithinMaxAttributesPerElement() {
+        for (Integer limit : new Integer[] { 10, null, -1 }) {
+            configuration.setMaxAttributesPerElement(limit);
+
+            assertForwardedUnchanged(documentWithDefaultAttributes("attribute", 10));
+            assertForwardedUnchanged(documentWithDefaultAttributes("xmlns:p", 10));
+        }
+    }
+
+    private static String documentWithDefaultAttributes(String prefix, int count) {
+        String attributes = IntStream.range(0, count)
+            .mapToObj(i -> prefix + i + " CDATA 'value'")
+            .collect(Collectors.joining(" "));
+        return "<!DOCTYPE test [<!ATTLIST test " + attributes + ">]><test/>";
     }
 
     @Test

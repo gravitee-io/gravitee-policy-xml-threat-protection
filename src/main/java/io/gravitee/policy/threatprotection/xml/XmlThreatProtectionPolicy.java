@@ -43,6 +43,7 @@ import io.reactivex.rxjava3.core.Maybe;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.time.Duration;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
@@ -53,6 +54,8 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLResolver;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.events.Attribute;
+import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
 import org.codehaus.stax2.XMLInputFactory2;
 
@@ -353,9 +356,11 @@ public class XmlThreatProtectionPolicy implements Policy {
         try {
             xmlEventReader = getXmlFactory().createXMLEventReader(new StringReader(xml));
             while (xmlEventReader.hasNext()) {
-                // Just consume events and wait for an exception in case of violation.
+                // Most limits are enforced by the parser, which throws an exception in case of violation.
                 XMLEvent event = xmlEventReader.nextEvent();
-                if (!configuration.isAllowExternalEntities() && event.getEventType() == XMLStreamConstants.DTD) {
+                if (event.isStartElement()) {
+                    checkAttributes(event.asStartElement());
+                } else if (!configuration.isAllowExternalEntities() && event.getEventType() == XMLStreamConstants.DTD) {
                     rejectEmptySystemId(xml, event);
                 }
             }
@@ -368,6 +373,30 @@ public class XmlThreatProtectionPolicy implements Policy {
                 } catch (Exception ignored) {}
             }
         }
+    }
+
+    /**
+     * The limits cover all the attributes of an element, including the default ones declared in the DTD.
+     */
+    private void checkAttributes(StartElement element) throws XmlException {
+        checkAttributes(element.getAttributes());
+        checkAttributes(element.getNamespaces());
+    }
+
+    private void checkAttributes(Iterator<? extends Attribute> attributes) throws XmlException {
+        int count = 0;
+        while (attributes.hasNext()) {
+            if (exceeds(++count, configuration.getMaxAttributesPerElement())) {
+                throw new XmlException(XML_THREAT_MAX_ATTRIBUTES_KEY, "Maximum attributes per element exceeded");
+            }
+            if (exceeds(attributes.next().getValue().length(), configuration.getMaxAttributeValueLength())) {
+                throw new XmlException(XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH_KEY, "Maximum attribute value length exceeded");
+            }
+        }
+    }
+
+    private static boolean exceeds(long value, Integer limit) {
+        return limit != null && limit >= 0 && value > limit;
     }
 
     /**
