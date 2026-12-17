@@ -26,7 +26,7 @@ When an invalid request is detected (meaning the limit is reached), the request 
 The body is checked when a `Content-Type` value is an XML media type, meaning its subtype ends with `xml`: for example `application/xml`, `text/xml` or `application/soap+xml`. Case and parameters such as `charset` are ignored.
 A body sent with no `Content-Type`, or with one that cannot be parsed, is also checked, so it is rejected unless it is well-formed XML within the limits.
 The body is not checked when every `Content-Type` value is a non-XML media type, such as `application/json` or `multipart/related`.
-A body that declares another encoding than UTF-8 must be valid and within the limits both in UTF-8 and in this encoding. It is rejected if the encoding is unknown.
+A body that declares another encoding than UTF-8 is checked twice: read as UTF-8, then read in this encoding. It must be well-formed and within the limits each time. It is rejected if the encoding is unknown.
 An empty body is always passed through.
 
 == Compatibility matrix

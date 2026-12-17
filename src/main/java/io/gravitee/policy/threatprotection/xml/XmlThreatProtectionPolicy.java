@@ -356,7 +356,7 @@ public class XmlThreatProtectionPolicy implements Policy {
     }
 
     /**
-     * A body must be valid in UTF-8 and in the encoding it declares.
+     * A body is checked as read in UTF-8, then as read in the encoding it declares.
      */
     private void validateXml(Buffer body) throws XmlException {
         String xml = body.toString();
