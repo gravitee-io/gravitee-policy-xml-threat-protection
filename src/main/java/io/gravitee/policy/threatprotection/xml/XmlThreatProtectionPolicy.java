@@ -46,11 +46,14 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLResolver;
+import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.events.XMLEvent;
 import org.codehaus.stax2.XMLInputFactory2;
 
 /**
@@ -121,6 +124,8 @@ public class XmlThreatProtectionPolicy implements Policy {
     );
 
     private static final String EXTERNAL_DTD_FORBIDDEN_MESSAGE = "External DTD subset is not allowed";
+
+    private static final Pattern DOCTYPE_WITH_EMPTY_SYSTEM_ID = Pattern.compile("<!DOCTYPE\\s+[^\\s\\[>]+\\s+SYSTEM\\s*(\"\"|'')");
 
     private static final int MAX_UTF_8_BYTES_PER_CHARACTER = 3;
 
@@ -349,7 +354,10 @@ public class XmlThreatProtectionPolicy implements Policy {
             xmlEventReader = getXmlFactory().createXMLEventReader(new StringReader(xml));
             while (xmlEventReader.hasNext()) {
                 // Just consume events and wait for an exception in case of violation.
-                xmlEventReader.nextEvent();
+                XMLEvent event = xmlEventReader.nextEvent();
+                if (!configuration.isAllowExternalEntities() && event.getEventType() == XMLStreamConstants.DTD) {
+                    rejectEmptySystemId(xml, event);
+                }
             }
         } catch (XMLStreamException e) {
             throw convert(e);
@@ -359,6 +367,16 @@ public class XmlThreatProtectionPolicy implements Policy {
                     xmlEventReader.close();
                 } catch (Exception ignored) {}
             }
+        }
+    }
+
+    /**
+     * The parser treats an empty system identifier as no external DTD at all, and reports it as such, so only the source tells.
+     */
+    private static void rejectEmptySystemId(String xml, XMLEvent dtd) throws XMLStreamException {
+        Matcher matcher = DOCTYPE_WITH_EMPTY_SYSTEM_ID.matcher(xml);
+        if (matcher.region(dtd.getLocation().getCharacterOffset(), xml.length()).lookingAt()) {
+            throw new XMLStreamException(EXTERNAL_DTD_FORBIDDEN_MESSAGE);
         }
     }
 

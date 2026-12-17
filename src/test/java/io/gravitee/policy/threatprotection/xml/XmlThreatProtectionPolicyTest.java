@@ -35,6 +35,7 @@ import io.gravitee.gateway.api.stream.SimpleReadWriteStream;
 import io.gravitee.policy.api.PolicyChain;
 import io.gravitee.policy.api.PolicyResult;
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
@@ -486,6 +487,27 @@ public class XmlThreatProtectionPolicyTest {
     }
 
     @Test
+    public void shouldRejectEmptyExternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        for (String document : List.of(
+            "<!DOCTYPE test SYSTEM \"\"><test/>",
+            "<?xml version='1.0'?>\r\n<!-- é€😀 <!DOCTYPE test> -->\r\n<!DOCTYPE\n\ttest\r\nSYSTEM  ''  [<!ENTITY value \"1\">]>\n<test/>",
+            "<!DOCTYPE test PUBLIC \"\" \"\"><test/>"
+        )) {
+            reset(policyChain);
+            assertRejected(document, "XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN");
+        }
+    }
+
+    @Test
+    public void shouldAcceptEmptyExternalDtdWhenExternalEntitiesAllowed() {
+        configuration.setAllowExternalEntities(true);
+
+        assertForwardedUnchanged("<!DOCTYPE test SYSTEM \"\"><test/>");
+    }
+
+    @Test
     public void shouldAcceptExternalDtdWhenExternalEntitiesAllowed() {
         configuration.setAllowExternalEntities(true);
         stubFor(get(urlEqualTo("/test.dtd")).willReturn(aResponse().withStatus(200)));
@@ -500,6 +522,8 @@ public class XmlThreatProtectionPolicyTest {
         configuration.setAllowExternalEntities(false);
 
         assertForwardedUnchanged("<!DOCTYPE test [<!ENTITY value \"1\">]><test>&value;</test>");
+        assertForwardedUnchanged("<!DOCTYPE test><test/>");
+        assertForwardedUnchanged("<!-- <!DOCTYPE test SYSTEM \"\"> --><!DOCTYPE SYSTEM [<!-- SYSTEM \"\" -->]><SYSTEM/>");
     }
 
     @Test
