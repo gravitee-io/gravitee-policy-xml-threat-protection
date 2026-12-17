@@ -96,7 +96,7 @@ An empty body is always passed through.
 
 .^|allowExternalEntities
 ^.^|
-|Whether to allow inclusion of external entities. WARNING: Since XML can be vulnerable to https://en.wikipedia.org/wiki/XML_external_entity_attack[XXE injection^], only enable this feature if you can really trust your consumers.
+|Whether to allow inclusion of external entities. WARNING: Since XML can be vulnerable to https://en.wikipedia.org/wiki/XML_external_entity_attack[XXE injection^], only enable this feature if you can really trust your consumers. When disabled, a document that references an external DTD is rejected; an internal DTD is still accepted.
 ^.^|boolean
 ^.^|false
 
@@ -122,7 +122,7 @@ a| Applies to:
 * Maximum text value length exceeded
 * Maximum xml entities exceeded
 * Maximum xml entity depth exceeded
-* External entity is used when prohibited
+* External entity or external DTD is used when prohibited
 
 |===
 

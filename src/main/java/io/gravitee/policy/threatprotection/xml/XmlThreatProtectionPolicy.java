@@ -110,6 +110,8 @@ public class XmlThreatProtectionPolicy {
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
 
+    private static final String EXTERNAL_DTD_FORBIDDEN_MESSAGE = "External DTD subset is not allowed";
+
     /**
      * Number of hours to keep XMLFactories in cache after the last time it was accessed.
      */
@@ -144,6 +146,10 @@ public class XmlThreatProtectionPolicy {
                             @Override
                             public Object resolveEntity(String publicID, String systemID, String baseURI, String namespace)
                                 throws XMLStreamException {
+                                // With external entities disabled, the parser rejects them itself and only asks for the external DTD subset.
+                                if (!configuration.isAllowExternalEntities()) {
+                                    throw new XMLStreamException(EXTERNAL_DTD_FORBIDDEN_MESSAGE);
+                                }
                                 return InputStream.nullInputStream();
                             }
                         }
@@ -308,7 +314,10 @@ public class XmlThreatProtectionPolicy {
             return new XmlException(XML_THREAT_MAX_CHILD_ELEMENTS_KEY, xmlStreamException.getMessage());
         }
 
-        if (EXCEPTION_PATTERN_EXTERNAL_ENTITY_FORBIDDEN.matcher(xmlStreamException.getMessage()).matches()) {
+        if (
+            EXTERNAL_DTD_FORBIDDEN_MESSAGE.equals(xmlStreamException.getMessage()) ||
+            EXCEPTION_PATTERN_EXTERNAL_ENTITY_FORBIDDEN.matcher(xmlStreamException.getMessage()).matches()
+        ) {
             return new XmlException(XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN_KEY, xmlStreamException.getMessage());
         }
 
