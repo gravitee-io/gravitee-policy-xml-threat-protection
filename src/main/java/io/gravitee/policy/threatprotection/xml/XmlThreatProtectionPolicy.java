@@ -25,14 +25,21 @@ import io.gravitee.common.http.MediaType;
 import io.gravitee.gateway.api.Request;
 import io.gravitee.gateway.api.buffer.Buffer;
 import io.gravitee.gateway.api.http.HttpHeaderNames;
+import io.gravitee.gateway.api.http.HttpHeaders;
 import io.gravitee.gateway.api.http.stream.TransformableRequestStreamBuilder;
 import io.gravitee.gateway.api.stream.BufferedReadWriteStream;
 import io.gravitee.gateway.api.stream.ReadWriteStream;
 import io.gravitee.gateway.api.stream.SimpleReadWriteStream;
+import io.gravitee.gateway.reactive.api.ExecutionFailure;
+import io.gravitee.gateway.reactive.api.context.HttpExecutionContext;
+import io.gravitee.gateway.reactive.api.context.MessageExecutionContext;
+import io.gravitee.gateway.reactive.api.policy.Policy;
 import io.gravitee.policy.api.PolicyChain;
 import io.gravitee.policy.api.PolicyConfiguration;
 import io.gravitee.policy.api.PolicyResult;
 import io.gravitee.policy.api.annotations.OnRequestContent;
+import io.reactivex.rxjava3.core.Completable;
+import io.reactivex.rxjava3.core.Maybe;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.time.Duration;
@@ -49,8 +56,9 @@ import javax.xml.stream.XMLStreamException;
  * @author Jeoffrey HAEYAERT (jeoffrey.haeyaert at graviteesource.com)
  * @author GraviteeSource Team
  */
-public class XmlThreatProtectionPolicy {
+public class XmlThreatProtectionPolicy implements Policy {
 
+    private static final String POLICY_ID = "xml-threat-protection";
     private static final String SERVER_ERROR = "Server error";
     private static final String BAD_REQUEST = "Bad Request";
     private static final String XML_SUBTYPE_SUFFIX = "xml";
@@ -112,6 +120,8 @@ public class XmlThreatProtectionPolicy {
     );
 
     private static final String EXTERNAL_DTD_FORBIDDEN_MESSAGE = "External DTD subset is not allowed";
+
+    private static final int MAX_UTF_8_BYTES_PER_CHARACTER = 3;
 
     /**
      * Number of hours to keep XMLFactories in cache after the last time it was accessed.
@@ -187,20 +197,63 @@ public class XmlThreatProtectionPolicy {
         }
     }
 
+    @Override
+    public String id() {
+        return POLICY_ID;
+    }
+
+    @Override
+    public Completable onRequest(HttpExecutionContext ctx) {
+        if (ctx.request().isWebSocket() || !shouldValidate(ctx.request().headers())) {
+            return Completable.complete();
+        }
+
+        return ctx
+            .request()
+            .onChunks(chunks ->
+                chunks
+                    .collect(Buffer::buffer, this::appendWithinMaxLength)
+                    .flatMapMaybe(body -> validateBody(ctx, body))
+                    .onErrorResumeNext(error -> error instanceof XmlException ? reject(ctx, (XmlException) error) : Maybe.error(error))
+                    .toFlowable()
+            );
+    }
+
+    @Override
+    public Completable onMessageRequest(MessageExecutionContext ctx) {
+        return messagesNotSupported();
+    }
+
+    @Override
+    public Completable onMessageResponse(MessageExecutionContext ctx) {
+        return messagesNotSupported();
+    }
+
     @OnRequestContent
     public ReadWriteStream<Buffer> onRequestContent(Request request, PolicyChain policyChain) {
-        if (shouldValidate(request)) {
+        if (shouldValidate(request.headers())) {
             return new BufferedReadWriteStream() {
-                final Buffer buffer = Buffer.buffer();
+                Buffer buffer = Buffer.buffer();
+                boolean rejected = false;
 
                 @Override
                 public SimpleReadWriteStream<Buffer> write(Buffer content) {
-                    buffer.appendBuffer(content);
+                    if (rejected) {
+                        return this;
+                    }
+                    try {
+                        appendWithinMaxLength(buffer, content);
+                    } catch (XmlException e) {
+                        reject(e);
+                    }
                     return this;
                 }
 
                 @Override
                 public void end() {
+                    if (rejected) {
+                        return;
+                    }
                     try {
                         if (buffer.length() > 0) {
                             validateXml(buffer.toString());
@@ -208,26 +261,70 @@ public class XmlThreatProtectionPolicy {
                         }
                         super.end();
                     } catch (XmlException e) {
-                        policyChain.streamFailWith(
-                            PolicyResult.failure(e.getKey(), HttpStatusCode.BAD_REQUEST_400, BAD_REQUEST, MediaType.TEXT_PLAIN)
-                        );
+                        reject(e);
                     } catch (Exception e) {
                         policyChain.streamFailWith(
                             PolicyResult.failure(HttpStatusCode.INTERNAL_SERVER_ERROR_500, SERVER_ERROR, MediaType.TEXT_PLAIN)
                         );
                     }
                 }
+
+                private void reject(XmlException e) {
+                    rejected = true;
+                    buffer = null;
+                    policyChain.streamFailWith(
+                        PolicyResult.failure(e.getKey(), HttpStatusCode.BAD_REQUEST_400, BAD_REQUEST, MediaType.TEXT_PLAIN)
+                    );
+                }
             };
         }
         return null;
+    }
+
+    private Maybe<Buffer> validateBody(HttpExecutionContext ctx, Buffer body) throws XmlException {
+        if (body.length() == 0) {
+            return Maybe.empty();
+        }
+        try {
+            validateXml(body.toString());
+            return Maybe.just(body);
+        } catch (RuntimeException e) {
+            return ctx.interruptBodyWith(
+                new ExecutionFailure(HttpStatusCode.INTERNAL_SERVER_ERROR_500).message(SERVER_ERROR).contentType(MediaType.TEXT_PLAIN)
+            );
+        }
+    }
+
+    private static Maybe<Buffer> reject(HttpExecutionContext ctx, XmlException e) {
+        return ctx.interruptBodyWith(
+            new ExecutionFailure(HttpStatusCode.BAD_REQUEST_400).key(e.getKey()).message(BAD_REQUEST).contentType(MediaType.TEXT_PLAIN)
+        );
+    }
+
+    private static Completable messagesNotSupported() {
+        return Completable.error(new UnsupportedOperationException("Policy " + POLICY_ID + " does not support messages"));
+    }
+
+    /**
+     * Stops a body as soon as its size alone proves that it exceeds the max length. The limit is in characters, so a body
+     * under this size may still be too long: the parser makes the exact check.
+     */
+    private void appendWithinMaxLength(Buffer body, Buffer chunk) throws XmlException {
+        Integer maxLength = configuration.getMaxLength();
+        if (
+            maxLength != null && maxLength >= 0 && (long) body.length() + chunk.length() > (long) maxLength * MAX_UTF_8_BYTES_PER_CHARACTER
+        ) {
+            throw new XmlException(XML_THREAT_MAX_LENGTH_KEY, "Maximum document characters limit (" + maxLength + ") exceeded");
+        }
+        body.appendBuffer(chunk);
     }
 
     /**
      * The body is validated unless every <code>Content-Type</code> value is a well-formed, non-XML media type.
      * A missing or unparsable <code>Content-Type</code> is validated, so that an undeclared body is never left unchecked.
      */
-    private static boolean shouldValidate(Request request) {
-        List<String> contentTypes = request.headers().getAll(HttpHeaderNames.CONTENT_TYPE);
+    private static boolean shouldValidate(HttpHeaders headers) {
+        List<String> contentTypes = headers.getAll(HttpHeaderNames.CONTENT_TYPE);
         if (contentTypes == null || contentTypes.isEmpty()) {
             return true;
         }

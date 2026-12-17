@@ -54,7 +54,7 @@ An empty body is always passed through.
 
 .^|maxLength
 ^.^|
-|Maximum number of characters allowed for the whole XML document.
+|Maximum number of characters allowed for the whole XML document. The policy stops reading a body as soon as it is too large to fit in this limit.
 ^.^|integer (-1 to specify no limit)
 ^.^|1000
 
