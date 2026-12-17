@@ -42,6 +42,8 @@ import io.reactivex.rxjava3.core.Completable;
 import io.reactivex.rxjava3.core.Maybe;
 import java.io.InputStream;
 import java.io.StringReader;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.List;
@@ -55,6 +57,7 @@ import javax.xml.stream.XMLResolver;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.Attribute;
+import javax.xml.stream.events.StartDocument;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
 import org.codehaus.stax2.XMLInputFactory2;
@@ -129,6 +132,8 @@ public class XmlThreatProtectionPolicy implements Policy {
     private static final String EXTERNAL_DTD_FORBIDDEN_MESSAGE = "External DTD subset is not allowed";
 
     private static final Pattern DOCTYPE_WITH_EMPTY_SYSTEM_ID = Pattern.compile("<!DOCTYPE\\s+[^\\s\\[>]+\\s+SYSTEM\\s*(\"\"|'')");
+
+    private static final String BYTE_ORDER_MARK = "\uFEFF";
 
     private static final int MAX_UTF_8_BYTES_PER_CHARACTER = 3;
 
@@ -260,7 +265,7 @@ public class XmlThreatProtectionPolicy implements Policy {
                     }
                     try {
                         if (buffer.length() > 0) {
-                            validateXml(buffer.toString());
+                            validateXml(buffer);
                             super.write(buffer);
                         }
                         super.end();
@@ -290,7 +295,7 @@ public class XmlThreatProtectionPolicy implements Policy {
             return Maybe.empty();
         }
         try {
-            validateXml(body.toString());
+            validateXml(body);
             return Maybe.just(body);
         } catch (RuntimeException e) {
             return ctx.interruptBodyWith(
@@ -350,7 +355,43 @@ public class XmlThreatProtectionPolicy implements Policy {
         return subtype.endsWith(XML_SUBTYPE_SUFFIX);
     }
 
-    private void validateXml(String xml) throws XmlException {
+    /**
+     * A body must be valid in UTF-8 and in the encoding it declares.
+     */
+    private void validateXml(Buffer body) throws XmlException {
+        String xml = body.toString();
+        String declaredEncoding = validateXml(xml);
+        if (declaredEncoding != null) {
+            String declaredXml = decode(body, declaredEncoding);
+            if (declaredXml != null && !declaredXml.equals(xml)) {
+                validateXml(declaredXml);
+            }
+        }
+    }
+
+    /**
+     * @return <code>null</code> if the encoding does not apply to a body that is valid in UTF-8, like UTF-16 or EBCDIC.
+     */
+    private static String decode(Buffer body, String encoding) throws XmlException {
+        Charset charset;
+        try {
+            charset = Charset.forName(encoding);
+        } catch (IllegalArgumentException e) {
+            throw new XmlException(XML_THREAT_DETECTED_KEY, "Unsupported encoding", e);
+        }
+        if (!"<".equals(new String(new byte[] { '<' }, charset))) {
+            return null;
+        }
+        byte[] bytes = body.getBytes();
+        int start = body.toString().startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.getBytes(StandardCharsets.UTF_8).length : 0;
+        return new String(bytes, start, bytes.length - start, charset);
+    }
+
+    /**
+     * @return the encoding that the document declares, or <code>null</code> if it declares none.
+     */
+    private String validateXml(String xml) throws XmlException {
+        String declaredEncoding = null;
         XMLEventReader xmlEventReader = null;
 
         try {
@@ -358,12 +399,15 @@ public class XmlThreatProtectionPolicy implements Policy {
             while (xmlEventReader.hasNext()) {
                 // Most limits are enforced by the parser, which throws an exception in case of violation.
                 XMLEvent event = xmlEventReader.nextEvent();
-                if (event.isStartElement()) {
+                if (event.isStartDocument() && ((StartDocument) event).encodingSet()) {
+                    declaredEncoding = ((StartDocument) event).getCharacterEncodingScheme();
+                } else if (event.isStartElement()) {
                     checkAttributes(event.asStartElement());
                 } else if (!configuration.isAllowExternalEntities() && event.getEventType() == XMLStreamConstants.DTD) {
                     rejectEmptySystemId(xml, event);
                 }
             }
+            return declaredEncoding;
         } catch (XMLStreamException e) {
             throw convert(e);
         } finally {
