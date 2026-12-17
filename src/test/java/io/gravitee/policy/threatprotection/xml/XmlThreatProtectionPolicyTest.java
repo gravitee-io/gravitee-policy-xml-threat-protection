@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 import com.ctc.wstx.stax.WstxInputFactory;
+import com.ctc.wstx.util.InternCache;
 import com.ctc.wstx.util.SymbolTable;
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
 import io.gravitee.common.http.MediaType;
@@ -524,9 +525,6 @@ public class XmlThreatProtectionPolicyTest {
         verifyNoMoreInteractions(policyChain);
     }
 
-    /**
-     * The parser library does not expose its symbol table, hence the reflection.
-     */
     @Test
     public void shouldParseEachDocumentWithItsOwnSymbols() throws Exception {
         assertForwardedUnchanged("<warmup/>");
@@ -539,10 +537,33 @@ public class XmlThreatProtectionPolicyTest {
         assertThat(sharedSymbolTable().size()).isEqualTo(sizeBefore);
     }
 
+    @Test
+    public void shouldParseEachDocumentWithItsOwnNamespaces() {
+        assertForwardedUnchanged("<test xmlns=\"urn:default\" xmlns:p=\"urn:prefixed\" p:attribute=\"value\"/>");
+
+        assertThat(InternCache.getInstance()).doesNotContainKeys("urn:default", "urn:prefixed");
+    }
+
+    @Test
+    public void shouldParseEachDocumentWithItsOwnDtd() throws Exception {
+        configuration.setAllowExternalEntities(true);
+
+        assertForwardedUnchanged("<!DOCTYPE test SYSTEM \"http://localhost/test.dtd\"><test/>");
+
+        assertThat(parserField("mDTDCache").get(cut.getXmlFactory())).isNull();
+    }
+
     private static SymbolTable sharedSymbolTable() throws ReflectiveOperationException {
-        Field rootSymbols = WstxInputFactory.class.getDeclaredField("mRootSymbols");
-        rootSymbols.setAccessible(true);
-        return (SymbolTable) rootSymbols.get(null);
+        return (SymbolTable) parserField("mRootSymbols").get(null);
+    }
+
+    /**
+     * The parser library does not expose these fields, hence the reflection.
+     */
+    private static Field parserField(String name) throws ReflectiveOperationException {
+        Field field = WstxInputFactory.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
     private void assertRejected(String body, String expectedKey) {

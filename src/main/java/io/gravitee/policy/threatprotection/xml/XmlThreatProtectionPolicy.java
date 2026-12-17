@@ -51,6 +51,7 @@ import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLResolver;
 import javax.xml.stream.XMLStreamException;
+import org.codehaus.stax2.XMLInputFactory2;
 
 /**
  * @author Jeoffrey HAEYAERT (jeoffrey.haeyaert at graviteesource.com)
@@ -144,7 +145,7 @@ public class XmlThreatProtectionPolicy implements Policy {
         this.configuration = configuration;
     }
 
-    private XMLInputFactory getXmlFactory() throws RuntimeException {
+    XMLInputFactory getXmlFactory() throws RuntimeException {
         // Factory will be kept in cache until expiration or eviction occurs.
         try {
             return factories.get(configuration, () -> {
@@ -154,6 +155,9 @@ public class XmlThreatProtectionPolicy implements Policy {
                         // Documents are unrelated, so nothing is shared between them.
                     }
                 };
+                // Same reason, for namespaces and DTDs.
+                xmlFactory.setProperty(XMLInputFactory2.P_INTERN_NS_URIS, false);
+                xmlFactory.setProperty(WstxInputProperties.P_CACHE_DTDS, false);
                 xmlFactory.setXMLResolver(
                     new XMLResolver() {
                         @Override
