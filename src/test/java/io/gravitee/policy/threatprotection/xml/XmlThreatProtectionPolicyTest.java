@@ -566,6 +566,17 @@ public class XmlThreatProtectionPolicyTest {
     }
 
     @Test
+    public void shouldAcceptEmptyDefaultNamespaces() {
+        for (Integer limit : new Integer[] { null, 10 }) {
+            configuration.setMaxAttributeValueLength(limit);
+
+            assertForwardedUnchanged("<!DOCTYPE test [<!ATTLIST test xmlns CDATA ''>]><test/>");
+            assertForwardedUnchanged("<!DOCTYPE test [<!ATTLIST child xmlns CDATA #FIXED ''>]><test><child/></test>");
+            assertForwardedUnchanged("<?xml version='1.1'?><!DOCTYPE test [<!ATTLIST test xmlns:p CDATA ''>]><test/>");
+        }
+    }
+
+    @Test
     public void shouldApplyMaxAttributesPerElementToDefaultAttributes() {
         configuration.setMaxAttributesPerElement(10);
 

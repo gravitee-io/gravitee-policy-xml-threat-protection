@@ -441,7 +441,9 @@ public class XmlThreatProtectionPolicy implements Policy {
             if (exceeds(++count, configuration.getMaxAttributesPerElement())) {
                 throw new XmlException(XML_THREAT_MAX_ATTRIBUTES_KEY, "Maximum attributes per element exceeded");
             }
-            if (exceeds(attributes.next().getValue().length(), configuration.getMaxAttributeValueLength())) {
+            // The parser gives no value for an empty default namespace.
+            String value = attributes.next().getValue();
+            if (value != null && exceeds(value.length(), configuration.getMaxAttributeValueLength())) {
                 throw new XmlException(XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH_KEY, "Maximum attribute value length exceeded");
             }
         }
