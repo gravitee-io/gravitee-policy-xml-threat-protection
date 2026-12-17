@@ -464,6 +464,70 @@ public class XmlThreatProtectionPolicyTest {
         assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
     }
 
+    @Test
+    public void shouldRejectExternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        assertRejected("<!DOCTYPE test SYSTEM \"http://localhost/test.dtd\"><test/>", "XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN");
+    }
+
+    @Test
+    public void shouldRejectPublicExternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        assertRejected(
+            "<!DOCTYPE test PUBLIC \"-//Test//DTD Test//EN\" \"http://localhost/test.dtd\"><test/>",
+            "XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN"
+        );
+    }
+
+    @Test
+    public void shouldAcceptExternalDtdWhenExternalEntitiesAllowed() {
+        configuration.setAllowExternalEntities(true);
+        stubFor(get(urlEqualTo("/test.dtd")).willReturn(aResponse().withStatus(200)));
+
+        assertForwardedUnchanged("<!DOCTYPE test SYSTEM \"http://localhost:" + wireMockRule.port() + "/test.dtd\"><test/>");
+
+        verify(0, getRequestedFor(urlEqualTo("/test.dtd")));
+    }
+
+    @Test
+    public void shouldAcceptInternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        assertForwardedUnchanged("<!DOCTYPE test [<!ENTITY value \"1\">]><test>&value;</test>");
+    }
+
+    private void assertRejected(String body, String expectedKey) {
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+
+        readWriteStream.write(Buffer.buffer(body));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
+        ArgumentCaptor<PolicyResult> result = ArgumentCaptor.forClass(PolicyResult.class);
+        verify(policyChain).streamFailWith(result.capture());
+        assertThat(result.getValue().statusCode()).isEqualTo(400);
+        assertThat(result.getValue().key()).isEqualTo(expectedKey);
+    }
+
+    private void assertForwardedUnchanged(String body) {
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+        final AtomicReference<String> forwardedBody = new AtomicReference<>();
+        readWriteStream.bodyHandler(buffer -> forwardedBody.set(buffer.toString()));
+
+        readWriteStream.write(Buffer.buffer(body));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isTrue();
+        assertThat(forwardedBody).hasValue(body);
+        verifyNoInteractions(policyChain);
+    }
+
     /**
      * Replace the endHandler of the resulting ReadWriteStream of the policy execution.
      * This endHandler will set an {@link AtomicBoolean} to {@code true} if its called.
