@@ -20,6 +20,8 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+import com.ctc.wstx.stax.WstxInputFactory;
+import com.ctc.wstx.util.SymbolTable;
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
 import io.gravitee.common.http.MediaType;
 import io.gravitee.gateway.api.Request;
@@ -31,6 +33,7 @@ import io.gravitee.gateway.api.stream.ReadWriteStream;
 import io.gravitee.gateway.api.stream.SimpleReadWriteStream;
 import io.gravitee.policy.api.PolicyChain;
 import io.gravitee.policy.api.PolicyResult;
+import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
@@ -496,6 +499,27 @@ public class XmlThreatProtectionPolicyTest {
         configuration.setAllowExternalEntities(false);
 
         assertForwardedUnchanged("<!DOCTYPE test [<!ENTITY value \"1\">]><test>&value;</test>");
+    }
+
+    /**
+     * The parser library does not expose its symbol table, hence the reflection.
+     */
+    @Test
+    public void shouldParseEachDocumentWithItsOwnSymbols() throws Exception {
+        assertForwardedUnchanged("<warmup/>");
+        int sizeBefore = sharedSymbolTable().size();
+
+        for (int i = 0; i < 10; i++) {
+            assertForwardedUnchanged("<element" + i + " attribute" + i + "=\"value\"/>");
+        }
+
+        assertThat(sharedSymbolTable().size()).isEqualTo(sizeBefore);
+    }
+
+    private static SymbolTable sharedSymbolTable() throws ReflectiveOperationException {
+        Field rootSymbols = WstxInputFactory.class.getDeclaredField("mRootSymbols");
+        rootSymbols.setAccessible(true);
+        return (SymbolTable) rootSymbols.get(null);
     }
 
     private void assertRejected(String body, String expectedKey) {

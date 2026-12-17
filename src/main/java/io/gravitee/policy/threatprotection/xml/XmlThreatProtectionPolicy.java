@@ -17,6 +17,7 @@ package io.gravitee.policy.threatprotection.xml;
 
 import com.ctc.wstx.api.WstxInputProperties;
 import com.ctc.wstx.stax.WstxInputFactory;
+import com.ctc.wstx.util.SymbolTable;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import io.gravitee.common.http.HttpStatusCode;
@@ -137,7 +138,12 @@ public class XmlThreatProtectionPolicy {
         // Factory will be kept in cache until expiration or eviction occurs.
         try {
             return factories.get(configuration, () -> {
-                XMLInputFactory xmlFactory = new WstxInputFactory();
+                XMLInputFactory xmlFactory = new WstxInputFactory() {
+                    @Override
+                    public void updateSymbolTable(SymbolTable symbolTable) {
+                        // Documents are unrelated, so nothing is shared between them.
+                    }
+                };
                 xmlFactory.setXMLResolver(
                     new XMLResolver() {
                         @Override
