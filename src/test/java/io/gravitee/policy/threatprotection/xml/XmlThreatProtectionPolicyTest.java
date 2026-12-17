@@ -501,6 +501,29 @@ public class XmlThreatProtectionPolicyTest {
         assertForwardedUnchanged("<!DOCTYPE test [<!ENTITY value \"1\">]><test>&value;</test>");
     }
 
+    @Test
+    public void shouldRejectWhileReadingWhenBodyCannotFitInMaxLength() {
+        configuration.setMaxLength(10);
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+
+        readWriteStream.write(Buffer.buffer("a".repeat(30)));
+        verifyNoInteractions(policyChain);
+        readWriteStream.write(Buffer.buffer("a"));
+
+        ArgumentCaptor<PolicyResult> result = ArgumentCaptor.forClass(PolicyResult.class);
+        verify(policyChain).streamFailWith(result.capture());
+        assertThat(result.getValue().statusCode()).isEqualTo(400);
+        assertThat(result.getValue().key()).isEqualTo("XML_THREAT_MAX_LENGTH");
+
+        readWriteStream.write(Buffer.buffer("a"));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
+        verifyNoMoreInteractions(policyChain);
+    }
+
     /**
      * The parser library does not expose its symbol table, hence the reflection.
      */
