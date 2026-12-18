@@ -167,7 +167,7 @@ public class XmlThreatProtectionPolicy implements Policy {
                 () -> {
                     XMLInputFactory xmlFactory = new WstxInputFactory() {
                         @Override
-                        public void updateSymbolTable(SymbolTable symbolTable) {
+                        public synchronized void updateSymbolTable(SymbolTable symbolTable) {
                             // Documents are unrelated, so nothing is shared between them.
                         }
                     };
