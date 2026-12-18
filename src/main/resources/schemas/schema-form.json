@@ -83,13 +83,13 @@
     },
     "allowExternalEntities": {
       "title": "Allow external entities",
-      "description": "Allow inclusion of external entities or not.",
+      "description": "Allow external entities and external DTDs or not. When disabled, a document that references one is rejected.",
       "type": "boolean",
       "default": false,
       "gioConfig": {
         "banner": {
           "title": "Allow external entities",
-          "text": "Allow inclusion of external entities or not. <strong>WARNING</strong>: XML can be vulnerable to <a href=\"https://en.wikipedia.org/wiki/XML_external_entity_attack\">XXE Injection</a>, you should enable this feature only when you can really really trust your consumers."
+          "text": "Allow external entities and external DTDs or not. When disabled, a document that references one is rejected. <strong>WARNING</strong>: XML can be vulnerable to <a href=\"https://en.wikipedia.org/wiki/XML_external_entity_attack\">XXE Injection</a>, you should enable this feature only when you can really really trust your consumers."
         }
       }
     }
