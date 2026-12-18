@@ -43,8 +43,8 @@ import io.reactivex.rxjava3.core.Maybe;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -133,7 +133,7 @@ public class XmlThreatProtectionPolicy implements Policy {
 
     private static final Pattern DOCTYPE_WITH_EMPTY_SYSTEM_ID = Pattern.compile("<!DOCTYPE\\s+[^\\s\\[>]+\\s+SYSTEM\\s*(\"\"|'')");
 
-    private static final String BYTE_ORDER_MARK = "\uFEFF";
+    private static final byte[] UTF_8_BYTE_ORDER_MARK = { (byte) 0xEF, (byte) 0xBB, (byte) 0xBF };
 
     private static final int MAX_UTF_8_BYTES_PER_CHARACTER = 3;
 
@@ -383,7 +383,8 @@ public class XmlThreatProtectionPolicy implements Policy {
             return null;
         }
         byte[] bytes = body.getBytes();
-        int start = body.toString().startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.getBytes(StandardCharsets.UTF_8).length : 0;
+        int mark = UTF_8_BYTE_ORDER_MARK.length;
+        int start = bytes.length >= mark && Arrays.equals(bytes, 0, mark, UTF_8_BYTE_ORDER_MARK, 0, mark) ? mark : 0;
         return new String(bytes, start, bytes.length - start, charset);
     }
 
