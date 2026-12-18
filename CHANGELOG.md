@@ -1,3 +1,10 @@
+## [2.0.2](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/compare/2.0.1...2.0.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* harden xml body validation (APIM-17121) ([#72](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/issues/72)) ([73d9978](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/commit/73d9978fe385e0269e121706063a52ec70f409c8))
+
 ## [2.0.1](https://github.com/gravitee-io/gravitee-policy-xml-threat-protection/compare/2.0.0...2.0.1) (2026-12-15)
 
 
