@@ -23,9 +23,12 @@ endif::[]
 You can use the `xml-threat-protection` policy to validate an XML request body by applying limits on XML structures such as elements, entities, attributes and string values.
 When an invalid request is detected (meaning the limit is reached), the request will be considered a threat and rejected with a 400 BAD REQUEST.
 
+The policy applies to the request body of HTTP proxy APIs. It is not available on message APIs.
+
 The body is checked when a `Content-Type` value is an XML media type, meaning its subtype ends with `xml`: for example `application/xml`, `text/xml` or `application/soap+xml`. Case and parameters such as `charset` are ignored.
 A body sent with no `Content-Type`, or with one that cannot be parsed, is also checked, so it is rejected unless it is well-formed XML within the limits.
 The body is not checked when every `Content-Type` value is a non-XML media type, such as `application/json` or `multipart/related`.
+A body that declares another encoding than UTF-8 is checked twice: read as UTF-8, then read in this encoding. It must be well-formed and within the limits each time. It is rejected if the encoding is unknown.
 An empty body is always passed through.
 
 == Compatibility matrix
@@ -34,7 +37,8 @@ An empty body is always passed through.
 | Plugin version | APIM             | Java version
 
 | 2.x            | 4.7.x to latest  | 21
-| 1.3.x to 1.5.x | 3.18.x to latest | 11
+| 1.5.3 and later 1.5.x | 4.x | 11
+| 1.3.x to 1.5.2 | 3.18.x to latest | 11
 | 1.0.x to 1.2.x | 3.x              | 8
 |===
 
@@ -57,19 +61,19 @@ An empty body is always passed through.
 
 .^|maxLength
 ^.^|
-|Maximum number of characters allowed for the whole XML document.
+|Maximum number of characters allowed for the whole XML document. The policy stops reading a body as soon as it is too large to fit in this limit.
 ^.^|integer (-1 to specify no limit)
 ^.^|1000
 
 .^|maxAttributesPerElement
 ^.^|
-|Maximum number of attributes allowed for single XML element.
+|Maximum number of attributes allowed for single XML element, including the default ones declared in an internal DTD.
 ^.^|integer (-1 to specify no limit)
 ^.^|100
 
 .^|maxAttributeValueLength
 ^.^|
-|Maximum length of individual attribute values.
+|Maximum length of individual attribute values, including the default ones declared in an internal DTD.
 ^.^|integer (-1 to specify no limit)
 ^.^|100
 
@@ -99,7 +103,7 @@ An empty body is always passed through.
 
 .^|allowExternalEntities
 ^.^|
-|Whether to allow inclusion of external entities. WARNING: Since XML can be vulnerable to https://en.wikipedia.org/wiki/XML_external_entity_attack[XXE injection^], only enable this feature if you can really trust your consumers.
+|Whether to allow inclusion of external entities. WARNING: Since XML can be vulnerable to https://en.wikipedia.org/wiki/XML_external_entity_attack[XXE injection^], only enable this feature if you can really trust your consumers. When disabled, a document that references an external DTD is rejected; an internal DTD is still accepted.
 ^.^|boolean
 ^.^|false
 
@@ -125,7 +129,7 @@ a| Applies to:
 * Maximum text value length exceeded
 * Maximum xml entities exceeded
 * Maximum xml entity depth exceeded
-* External entity is used when prohibited
+* External entity or external DTD is used when prohibited
 
 |===
 

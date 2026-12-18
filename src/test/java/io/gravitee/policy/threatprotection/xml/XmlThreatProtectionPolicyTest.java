@@ -20,6 +20,9 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+import com.ctc.wstx.stax.WstxInputFactory;
+import com.ctc.wstx.util.InternCache;
+import com.ctc.wstx.util.SymbolTable;
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
 import io.gravitee.common.http.MediaType;
 import io.gravitee.gateway.api.Request;
@@ -31,8 +34,12 @@ import io.gravitee.gateway.api.stream.ReadWriteStream;
 import io.gravitee.gateway.api.stream.SimpleReadWriteStream;
 import io.gravitee.policy.api.PolicyChain;
 import io.gravitee.policy.api.PolicyResult;
+import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -462,6 +469,230 @@ public class XmlThreatProtectionPolicyTest {
         readWriteStream.end();
 
         assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
+    }
+
+    @Test
+    public void shouldRejectExternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        assertRejected("<!DOCTYPE test SYSTEM \"http://localhost/test.dtd\"><test/>", "XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN");
+    }
+
+    @Test
+    public void shouldRejectPublicExternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        assertRejected(
+            "<!DOCTYPE test PUBLIC \"-//Test//DTD Test//EN\" \"http://localhost/test.dtd\"><test/>",
+            "XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN"
+        );
+    }
+
+    @Test
+    public void shouldRejectEmptyExternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        for (String document : List.of(
+            "<!DOCTYPE test SYSTEM \"\"><test/>",
+            "<?xml version='1.0'?>\r\n<!-- é€😀 <!DOCTYPE test> -->\r\n<!DOCTYPE\n\ttest\r\nSYSTEM  ''  [<!ENTITY value \"1\">]>\n<test/>",
+            "<!DOCTYPE test PUBLIC \"\" \"\"><test/>"
+        )) {
+            reset(policyChain);
+            assertRejected(document, "XML_THREAT_EXTERNAL_ENTITY_FORBIDDEN");
+        }
+    }
+
+    @Test
+    public void shouldAcceptEmptyExternalDtdWhenExternalEntitiesAllowed() {
+        configuration.setAllowExternalEntities(true);
+
+        assertForwardedUnchanged("<!DOCTYPE test SYSTEM \"\"><test/>");
+    }
+
+    @Test
+    public void shouldAcceptExternalDtdWhenExternalEntitiesAllowed() {
+        configuration.setAllowExternalEntities(true);
+        stubFor(get(urlEqualTo("/test.dtd")).willReturn(aResponse().withStatus(200)));
+
+        assertForwardedUnchanged("<!DOCTYPE test SYSTEM \"http://localhost:" + wireMockRule.port() + "/test.dtd\"><test/>");
+
+        verify(0, getRequestedFor(urlEqualTo("/test.dtd")));
+    }
+
+    @Test
+    public void shouldAcceptInternalDtdWhenExternalEntitiesNotAllowed() {
+        configuration.setAllowExternalEntities(false);
+
+        assertForwardedUnchanged("<!DOCTYPE test [<!ENTITY value \"1\">]><test>&value;</test>");
+        assertForwardedUnchanged("<!DOCTYPE test><test/>");
+        assertForwardedUnchanged("<!-- <!DOCTYPE test SYSTEM \"\"> --><!DOCTYPE SYSTEM [<!-- SYSTEM \"\" -->]><SYSTEM/>");
+    }
+
+    @Test
+    public void shouldApplyMaxAttributeValueLengthToDefaultValues() {
+        configuration.setMaxAttributeValueLength(10);
+        String tooLong = "a".repeat(11);
+
+        for (String declarations : List.of(
+            "<!ATTLIST test attribute CDATA '" + tooLong + "'>",
+            "<!ATTLIST test attribute CDATA #FIXED '" + tooLong + "'>",
+            "<!ENTITY value '" + tooLong + "'><!ATTLIST test attribute CDATA '&value;'>",
+            "<!ATTLIST test xmlns CDATA '" + tooLong + "'>",
+            "<!ATTLIST test xmlns:p CDATA #FIXED '" + tooLong + "'>"
+        )) {
+            reset(policyChain);
+            assertRejected("<!DOCTYPE test [" + declarations + "]><test/>", "XML_THREAT_MAX_ATTRIBUTE_VALUE_LENGTH");
+        }
+    }
+
+    @Test
+    public void shouldAcceptDefaultValuesWithinMaxAttributeValueLength() {
+        configuration.setMaxAttributeValueLength(10);
+
+        assertForwardedUnchanged(
+            "<!DOCTYPE test [<!ATTLIST test attribute CDATA 'aaaaaaaaaa' xmlns:p CDATA 'urn:aaaaaa'>]><test other='aaaaaaaaaa'/>"
+        );
+    }
+
+    @Test
+    public void shouldAcceptAnyDefaultValueWhenMaxAttributeValueLengthIsNotSet() {
+        for (Integer noLimit : new Integer[] { null, -1 }) {
+            configuration.setMaxAttributeValueLength(noLimit);
+
+            assertForwardedUnchanged("<!DOCTYPE test [<!ATTLIST test attribute CDATA '" + "a".repeat(200) + "'>]><test/>");
+        }
+    }
+
+    @Test
+    public void shouldAcceptEmptyDefaultNamespaces() {
+        for (Integer limit : new Integer[] { null, 10 }) {
+            configuration.setMaxAttributeValueLength(limit);
+
+            assertForwardedUnchanged("<!DOCTYPE test [<!ATTLIST test xmlns CDATA ''>]><test/>");
+            assertForwardedUnchanged("<!DOCTYPE test [<!ATTLIST child xmlns CDATA #FIXED ''>]><test><child/></test>");
+            assertForwardedUnchanged("<?xml version='1.1'?><!DOCTYPE test [<!ATTLIST test xmlns:p CDATA ''>]><test/>");
+        }
+    }
+
+    @Test
+    public void shouldApplyMaxAttributesPerElementToDefaultAttributes() {
+        configuration.setMaxAttributesPerElement(10);
+
+        for (String prefix : List.of("attribute", "xmlns:p")) {
+            reset(policyChain);
+            assertRejected(documentWithDefaultAttributes(prefix, 11), "XML_THREAT_MAX_ATTRIBUTES");
+        }
+    }
+
+    @Test
+    public void shouldAcceptDefaultAttributesWithinMaxAttributesPerElement() {
+        for (Integer limit : new Integer[] { 10, null, -1 }) {
+            configuration.setMaxAttributesPerElement(limit);
+
+            assertForwardedUnchanged(documentWithDefaultAttributes("attribute", 10));
+            assertForwardedUnchanged(documentWithDefaultAttributes("xmlns:p", 10));
+        }
+    }
+
+    private static String documentWithDefaultAttributes(String prefix, int count) {
+        String attributes = IntStream.range(0, count)
+            .mapToObj(i -> prefix + i + " CDATA 'value'")
+            .collect(Collectors.joining(" "));
+        return "<!DOCTYPE test [<!ATTLIST test " + attributes + ">]><test/>";
+    }
+
+    @Test
+    public void shouldRejectWhileReadingWhenBodyCannotFitInMaxLength() {
+        configuration.setMaxLength(10);
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+
+        readWriteStream.write(Buffer.buffer("a".repeat(30)));
+        verifyNoInteractions(policyChain);
+        readWriteStream.write(Buffer.buffer("a"));
+
+        ArgumentCaptor<PolicyResult> result = ArgumentCaptor.forClass(PolicyResult.class);
+        verify(policyChain).streamFailWith(result.capture());
+        assertThat(result.getValue().statusCode()).isEqualTo(400);
+        assertThat(result.getValue().key()).isEqualTo("XML_THREAT_MAX_LENGTH");
+
+        readWriteStream.write(Buffer.buffer("a"));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
+        verifyNoMoreInteractions(policyChain);
+    }
+
+    @Test
+    public void shouldParseEachDocumentWithItsOwnSymbols() throws Exception {
+        assertForwardedUnchanged("<warmup/>");
+        int sizeBefore = sharedSymbolTable().size();
+
+        for (int i = 0; i < 10; i++) {
+            assertForwardedUnchanged("<element" + i + " attribute" + i + "=\"value\"/>");
+        }
+
+        assertThat(sharedSymbolTable().size()).isEqualTo(sizeBefore);
+    }
+
+    @Test
+    public void shouldParseEachDocumentWithItsOwnNamespaces() {
+        assertForwardedUnchanged("<test xmlns=\"urn:default\" xmlns:p=\"urn:prefixed\" p:attribute=\"value\"/>");
+
+        assertThat(InternCache.getInstance()).doesNotContainKeys("urn:default", "urn:prefixed");
+    }
+
+    @Test
+    public void shouldParseEachDocumentWithItsOwnDtd() throws Exception {
+        configuration.setAllowExternalEntities(true);
+
+        assertForwardedUnchanged("<!DOCTYPE test SYSTEM \"http://localhost/test.dtd\"><test/>");
+
+        assertThat(parserField("mDTDCache").get(cut.getXmlFactory())).isNull();
+    }
+
+    private static SymbolTable sharedSymbolTable() throws ReflectiveOperationException {
+        return (SymbolTable) parserField("mRootSymbols").get(null);
+    }
+
+    /**
+     * The parser library does not expose these fields, hence the reflection.
+     */
+    private static Field parserField(String name) throws ReflectiveOperationException {
+        Field field = WstxInputFactory.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private void assertRejected(String body, String expectedKey) {
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+
+        readWriteStream.write(Buffer.buffer(body));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isFalse();
+        ArgumentCaptor<PolicyResult> result = ArgumentCaptor.forClass(PolicyResult.class);
+        verify(policyChain).streamFailWith(result.capture());
+        assertThat(result.getValue().statusCode()).isEqualTo(400);
+        assertThat(result.getValue().key()).isEqualTo(expectedKey);
+    }
+
+    private void assertForwardedUnchanged(String body) {
+        cut = new XmlThreatProtectionPolicy(configuration);
+        ReadWriteStream<Buffer> readWriteStream = cut.onRequestContent(request, policyChain);
+        final AtomicBoolean hasCalledEndOnReadWriteStreamParentClass = spyEndHandler(readWriteStream);
+        final AtomicReference<String> forwardedBody = new AtomicReference<>();
+        readWriteStream.bodyHandler(buffer -> forwardedBody.set(buffer.toString()));
+
+        readWriteStream.write(Buffer.buffer(body));
+        readWriteStream.end();
+
+        assertThat(hasCalledEndOnReadWriteStreamParentClass).isTrue();
+        assertThat(forwardedBody).hasValue(body);
+        verifyNoInteractions(policyChain);
     }
 
     /**
